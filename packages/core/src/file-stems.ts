@@ -3,7 +3,10 @@ import { prepareStemRestoration } from './stem-restoration.js';
 import type { RepairControls } from './studio-settings.js';
 import { StemAuditionSelector } from './stem-audition.js';
 import { ReferenceStabilizer, type StabilizationSettings } from './reference-stabilizer.js';
-import { createStemGain, createStemDuck, humanDouble, createStemAccumulator, createBiquad, peakingCoefficients, TruePeakEstimator } from '@music-sync/dsp';
+import { createStemGain, createStemDuck, createStemStage, humanDouble, createStemAccumulator, createBiquad, peakingCoefficients, TruePeakEstimator } from '@music-sync/dsp';
+import { planStemStage } from './stem-stage.js';
+import { createRecordingStrip } from '@music-sync/dsp';
+import { planRecordingMics } from './auto/recording.js';
 import type { AudioData } from '@music-sync/shared';
 import { createStemClarityAnalyzer, planStemClarity, type StemClarityFeatures } from './stem-clarity.js';
 import { evaluateStemClarityQuality } from './stem-clarity-quality.js';
@@ -16,8 +19,9 @@ interface FileStem {
   /** Reopen from frame zero on each pass. All non-final chunks have blockFrames frames. */
   open(): AsyncIterable<AudioData>;
 }
-export interface StemStudioSettings { restore: boolean; treble?: import('./treble-repair.js').TrebleMode; repair: RepairControls; doubleAmount: number; doubleMs: number; stabilize?: StabilizationSettings }
+export interface StemStudioSettings { restore: boolean; treble?: import('./treble-repair.js').TrebleMode; repair: RepairControls; doubleAmount: number; doubleMs: number; stabilize?: StabilizationSettings; stage?: boolean }
 interface FileMixOptions {
+  recording?: number;
   audition?: boolean;
   studio?: StemStudioSettings;
   reference?: () => AsyncIterable<AudioData>;
@@ -53,6 +57,9 @@ export async function renderFileStems(inputs: readonly FileStem[], options: File
 
   const reports: StemTrackReport[] = [], features: PerceptualFeatures[] = [];
   const studio = options.studio;
+  if (options.recording !== undefined && (!Number.isFinite(options.recording) || options.recording < 0 || options.recording > 1))
+    throw new Error('仮想収録の強さが範囲外です。');
+  if (studio?.stage !== undefined && typeof studio.stage !== 'boolean') throw new Error('STEMの空間設定が不正です。');
   const clarityFeatures: StemClarityFeatures[] = [];
   const notes: string[] = [];
   const repairs: Awaited<ReturnType<typeof prepareStemRestoration>>[] = [];
@@ -119,6 +126,20 @@ export async function renderFileStems(inputs: readonly FileStem[], options: File
   let clarityStrength = 1;
   const doubleTracks = tracks.map((t, i) => !!studio?.doubleAmount && !t.muted && t.role === 'guitar' &&
     (reports[i].analysis.stereoCorrelation ?? 1) >= 0.25 && (reports[i].analysis.sideEnergyPercent ?? 0) < 35);
+  if (options.recording) {
+    const mics = planRecordingMics(reports, options.recording);
+    mics.forEach((mic, i) => { if (mic) reports[i].microphone = mic; });
+    notes.push('仮想マイクで収録しました。' + [...new Set(mics.flatMap(m => m ? [m.name] : []))].join('・'));
+  }
+  const seating = studio?.stage || options.recording ? reports.map((track, i) => {
+    const seat = planStemStage(track, doubleTracks[i]);
+    const scale = studio?.stage ? 1 : options.recording ?? 1;
+    return seat && { ...seat, direction: seat.direction * scale, amount: seat.amount * scale };
+  }) : undefined;
+  const placed = seating?.filter(Boolean).length ?? 0;
+  if (seating) notes.push(placed
+    ? `生演奏の空間配置を${placed}素材に適用しました。役割ごとに短い反射音を変えて、前後の距離をつけました。`
+    : '生演奏の空間配置に適した素材がなかったため、元の定位を保ちました。');
   async function* mixBlocks(neutral = false, includeDry = false, includeClarityBaseline = false) {
     const readers = tracks.map((track, i) => track.muted && !neutral ? undefined :
       (!neutral ? repairs[i].grainOpen() : read(i))[Symbol.asyncIterator]());
@@ -133,6 +154,9 @@ export async function renderFileStems(inputs: readonly FileStem[], options: File
     const filters = restorers.map(open => !neutral && open ? open() : undefined);
     const doubles = tracks.map((t, i) => !neutral && studio && doubleTracks[i] ?
       humanDouble(t.sampleRate, studio.doubleMs, studio.doubleAmount) : undefined);
+    const stages = !neutral ? seating?.map((seat, i) => seat && createStemStage(plan.sampleRate, tracks[i].frames, seat)) : undefined;
+    const microphones = !neutral && options.recording ? reports.map(({ microphone, descriptor }) =>
+      microphone && createRecordingStrip(plan.sampleRate, 2, descriptor.frames, microphone.strip)) : undefined;
     try {
       for (let offset = 0; offset < plan.frames; offset += blockFrames) {
         signal?.throwIfAborted();
@@ -151,13 +175,19 @@ export async function renderFileStems(inputs: readonly FileStem[], options: File
           }
           let block = value;
           if (filters[i]) { block = { ...value, channels: value.channels.map(ch => ch.slice()) }; filters[i]?.(block); }
-          if (doubles[i] || ducks[i]?.applied || gains[i]?.applied || beforeClarity) {
-            const stereo = scratch.map(channel => { channel.fill(0, 0, length); return channel.subarray(0, length); });
-            add[i](block, stereo); doubles[i]?.({ sampleRate: plan.sampleRate, channels: stereo });
-            if (beforeClarity) for (let c=0; c<2; c++) for (let n=0; n<length; n++) beforeClarity[c][n] += stereo[c][n];
-            ducks[i]?.processOwned({ sampleRate: plan.sampleRate, channels: stereo });
-            gains[i]?.processOwned({ sampleRate: plan.sampleRate, channels: stereo });
-            for (let c=0; c<2; c++) for (let n=0; n<length; n++) channels[c][n] += stereo[c][n];
+          if (microphones?.[i] || stages?.[i] || doubles[i] || ducks[i]?.applied || gains[i]?.applied || beforeClarity) {
+            // End a short source's reflections at its actual end, even mid-block.
+            const count = stages?.[i] || microphones?.[i] ? block.channels[0].length : length;
+            const stereo = scratch.map(channel => { channel.fill(0, 0, count); return channel.subarray(0, count); });
+            const owned = { sampleRate: plan.sampleRate, channels: stereo };
+            add[i](block, stereo);
+            microphones?.[i]?.(owned);
+            doubles[i]?.(owned);
+            stages?.[i]?.(owned);
+            if (beforeClarity) for (let c=0; c<2; c++) for (let n=0; n<count; n++) beforeClarity[c][n] += stereo[c][n];
+            ducks[i]?.processOwned(owned);
+            gains[i]?.processOwned(owned);
+            for (let c=0; c<2; c++) for (let n=0; n<count; n++) channels[c][n] += stereo[c][n];
           } else add[i](block, channels);
         }
         yield { sampleRate: plan.sampleRate, channels, dry, beforeClarity };
@@ -241,7 +271,7 @@ export async function renderFileStems(inputs: readonly FileStem[], options: File
   } else if (clarity) notes.push(...clarity.report.reasons);
   const gain = outputGain(measured.peak);
   const meter = new StreamingAudioAnalyzer(plan.sampleRate, 2, plan.frames);
-  const hasStudioChanges = stabilization?.applied || restorers.some(Boolean) || repairs.some(repair=>repair.grainApplied) || doubleTracks.some(Boolean) || clarity?.report.status === 'applied';
+  const hasStudioChanges = !!options.recording || placed > 0 || stabilization?.applied || restorers.some(Boolean) || repairs.some(repair=>repair.grainApplied) || doubleTracks.some(Boolean) || clarity?.report.status === 'applied';
   const selector = options.audition && hasStudioChanges ? new StemAuditionSelector(plan.sampleRate, plan.frames) : undefined;
   let offset = 0;
   for await (const { dry, ...block } of mixBlocks(false, !!selector)) {

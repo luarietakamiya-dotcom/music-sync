@@ -1,4 +1,4 @@
-import { LIMITS, STEM_ROLES, planStemMix, validateProcessingChain,createComparisonPlan,singleSourceGainDb,
+import { AUTO_MODES, LIMITS, STEM_ROLES, planStemMix, validateProcessingChain,createComparisonPlan,singleSourceGainDb,
   type AnalysisResult, type AudioData, type AutoMode, type ProcessingChain,
   type StemDescriptor, type StemMixReport, type StemMode, type StemStudioSettings } from '@music-sync/core';
 import type { StemFileEntry } from './stem-worker';
@@ -48,7 +48,7 @@ function sampleInfo(result:AnalysisResult){
 }
 function settings(value:unknown):SessionSettings {
   if(!object(value)||!keys(value,['autoMode','controls','exportSettings','selected','matched','position','acceptedFinishSettings','stemModeExplicit','stemMode','explanations'])||
-    !['AUTO','IMPACT','LIVE'].includes(value.autoMode as string)||!object(value.controls)||Object.keys(value.controls).length>128||
+    typeof value.autoMode!=='string'||!Object.hasOwn(AUTO_MODES,value.autoMode)||!object(value.controls)||Object.keys(value.controls).length>128||
     Object.entries(value.controls).some(([key,v])=>!text(key,100)||(typeof v!=='boolean'&&(typeof v!=='string'||v.length>4096)))||
     !['a','b'].includes(value.selected as string)||typeof value.matched!=='boolean'||!number(value.position,0,1200)||
     typeof value.stemModeExplicit!=='boolean'||!mode(value.stemMode)||
@@ -64,7 +64,8 @@ function settings(value:unknown):SessionSettings {
 }
 function studio(value:unknown):StemStudioSettings|undefined {
   if(value===undefined)return;
-  if(!object(value)||!keys(value,['restore','treble','repair','doubleAmount','doubleMs','stabilize'])||typeof value.restore!=='boolean'||
+  if(!object(value)||!keys(value,['restore','treble','repair','doubleAmount','doubleMs','stabilize','stage'])||typeof value.restore!=='boolean'||
+    (value.stage!==undefined&&typeof value.stage!=='boolean')||
     !number(value.doubleAmount,0,100)||!number(value.doubleMs,12,45)||!object(value.repair)||
     (value.treble!==undefined&&!['auto','off','light','standard','strong'].includes(value.treble as string)))reject('素材補修設定が不正です。');
   const r=value.repair;
@@ -97,7 +98,8 @@ function metadata(entry:Pick<StemFileEntry,'id'|'role'|'vocalRole'|'gainDb'|'pan
 }
 function processingInfo(value:unknown,sampleRate:number):SessionSource['processing']{
   if(value===undefined)return;
-  if(!object(value)||!keys(value,['chain','maxReductionDb','peakGuardDb'])||!number(value.maxReductionDb,0,120)||!number(value.peakGuardDb,0,120))reject();
+  // The DSP records additional attenuation as a signed gain in dB.
+  if(!object(value)||!keys(value,['chain','maxReductionDb','peakGuardDb'])||!number(value.maxReductionDb,0,120)||!number(value.peakGuardDb,-120,0))reject();
   validateProcessingChain(value.chain as ProcessingChain,sampleRate);return value as SessionSource['processing'];
 }
 

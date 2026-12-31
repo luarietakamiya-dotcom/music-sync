@@ -1,10 +1,10 @@
 // Only fixed public enum values survive. Free-text explanations/errors may contain
 // names now or in future modules, so replacing known filenames alone is insufficient.
-const publicValues = new Set(['AUTO', 'IMPACT', 'LIVE', 'accepted', 'rejected', 'adjusted', 'unchanged', 'skipped', 'proposed', 'applied', 'reverted', 'stems', 'vocal-instrumental',
+const publicValues = new Set(['AUTO', 'IMPACT', 'LIVE', 'SESSION', 'accepted', 'rejected', 'adjusted', 'unchanged', 'skipped', 'proposed', 'applied', 'reverted', 'stems', 'vocal-instrumental',
   'lead', 'backing', 'vocal', 'instrumental', 'drums', 'bass', 'guitar', 'keys', 'other', 'auto', 'youtube', 'streaming', 'cd', 'dynamic',
   'none', 'warm', 'clear', 'old-record', 'cassette', 'telephone', 'am-radio', 'next-room',
-  'off', 'light', 'strong', 'gentle', 'standard', 'vivid', 'live-house', 'concert-hall', 'arena', 'intimate-room', 'small-hall',
-  'eq', 'dc', 'balance', 'width', 'bass-center', 'dynamics', 'dynamic-eq', 'multiband', 'live',
+  'off', 'light', 'strong', 'gentle', 'standard', 'vivid', 'live-house', 'concert-hall', 'arena', 'session-room', 'intimate-room', 'small-hall',
+  'eq', 'dc', 'balance', 'width', 'bass-center', 'dynamics', 'dynamic-eq', 'multiband', 'live', 'RECORD', 'recording',
   'Dry', 'Moderate', 'Wet', 'persistent', 'intermittent',
   'sub', 'low', 'lowMid', 'mid', 'upperMid', 'presence', 'high', 'air',
   'lowEndBuildup', 'muddiness', 'boxiness', 'harshness', 'brightness', 'dullness', 'lowDynamics', 'highDynamics', 'lowSpread', 'phaseRisk']);

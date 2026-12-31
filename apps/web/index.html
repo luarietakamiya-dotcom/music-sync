@@ -18,6 +18,7 @@
       <a class="nav-item" href="#dsp-heading"><span>≋</span> DSP チェーン <small>03</small></a>
       <a class="nav-item" href="#master-heading"><span>✧</span> マスタリング <small>04</small></a>
       <a class="nav-item" href="#sound-color-heading"><span>♫</span> 音色・演出 <small>05</small></a>
+      <a class="nav-item" href="#auto-heading"><span aria-hidden="true">◌</span> 生演奏・空間</a>
       <a class="nav-item" href="#separation-heading"><span aria-hidden="true">♫</span> STEM分離 <small>PC</small></a>
       <a class="nav-item" href="#notification-settings"><span aria-hidden="true">♪</span> SE音量</a>
       <div class="sidebar-bottom"><span class="local-dot"></span> ローカル処理<br /><small>音声は端末から送信されません</small><div class="version">OPEN SOURCE · v0.17.0</div></div>
@@ -122,6 +123,8 @@
           <p class="comparison-footnote">3素材以上のSTEMで使えます。メインボーカルとコーラスは名前から候補を設定します。役割を確認し、必要なら変更できます。</p>
           <details id="stem-auto-options" open>
             <summary>自動ミックスの詳細</summary>
+            <label><input type="checkbox" id="stem-stage"> 生演奏の空間配置を使う</label>
+            <p class="comparison-footnote">主役の歌は近く、コーラスやドラムは奥へ。ギターと鍵盤は左右に少し離します。素材の役割を確認してから「ミックスを作り直す」で反映します。</p>
             <label><input type="checkbox" id="stem-vocal-support" checked> フレーズの途中で小さくなる歌声を控えめに支える</label>
             <p class="comparison-footnote">前後の歌声と伴奏を調べ、短く引っ込む箇所だけ補助します。反映するには「ミックスを作り直す」を押してください。</p>
           </details>
@@ -141,7 +144,7 @@
           <p class="comparison-footnote">「この素材を聴く」で中身を確認できます。素材名や役割は目安です。実際の音を聴いて役割を変更できます。</p>
           <div id="stem-track-list" aria-label="STEM素材一覧"></div>
           <div class="dsp-actions"><button id="stem-render" class="button primary" disabled>ミックスを作り直す</button><button id="stem-clear" class="button">素材リストをクリア</button></div>
-          <p id="stem-status" aria-live="polite">素材はまだありません。合成したミックスをAにし、AUTO / IMPACT / LIVEで仕上げられます。</p>
+          <p id="stem-status" aria-live="polite">素材はまだありません。合成したミックスをAにし、下のモードで仕上げられます。</p>
           <div id="stem-audition" hidden>
             <h3>STEMの調整を耳で比較</h3>
             <p id="audition-range"></p>
@@ -157,8 +160,38 @@
         <div class="mode-grid">
           <button id="mode-AUTO" class="mode-choice" aria-pressed="true" disabled><strong>AUTO</strong><span>NATURAL</span><small>曲の良さを残して、自然に整える</small></button>
           <button id="mode-IMPACT" class="mode-choice" aria-pressed="false" disabled><strong>IMPACT</strong><span>PUNCH &amp; PRESENCE</span><small>低域を整え、立ち上がりと存在感を</small></button>
+          <button id="mode-SESSION" class="mode-choice" aria-pressed="false" disabled><strong>SESSION</strong><span>生演奏スタジオ</span><small>歌の近さを残し、同じ部屋で演奏を聴くような奥行きを</small></button>
           <button id="mode-LIVE" class="mode-choice" aria-pressed="false" disabled><strong>LIVE</strong><span>STAGE &amp; VENUE</span><small>会場の反射と響きで、客席にいるような奥行きを</small></button>
+          <fieldset id="record-settings">
+            <legend>RECORD専用 · 組み合わせを選んで下のボタンで仕上げる</legend>
+            <div class="record-switches">
+              <label>
+                <input id="record-room" type="checkbox" role="switch" checked aria-labelledby="record-room-label" aria-describedby="record-room-hint">
+                <span><strong id="record-room-label">生感</strong><small id="record-room-hint">部屋の響きと演奏に合わせた余韻</small></span>
+                <b aria-hidden="true"></b>
+              </label>
+              <label>
+                <input id="record-mic" type="checkbox" role="switch" checked aria-labelledby="record-mic-label" aria-describedby="record-mic-hint">
+                <span><strong id="record-mic-label">新方式</strong><small id="record-mic-hint">仮想マイクで声や楽器の輪郭と厚みを調整</small></span>
+                <b aria-hidden="true"></b>
+              </label>
+            </div>
+          </fieldset>
+          <button id="mode-RECORD" class="mode-choice" aria-pressed="false" disabled>
+            <strong>RECORD</strong><span>生演奏収録</span>
+            <small id="record-choice" aria-live="polite">生感＋新方式で仕上げる</small>
+          </button>
         </div>
+        <fieldset id="live-settings" class="sound-color-panel">
+          <legend>演奏空間</legend>
+          <div class="sound-color-controls">
+            <label for="live-intensity">効果の強さ（SESSION・LIVE・RECORD）<select id="live-intensity"><option value="gentle">控えめ</option><option value="standard">標準</option><option value="vivid" selected>はっきり</option></select></label>
+            <label for="live-venue">LIVEの会場<select id="live-venue"><option value="live-house">ライブハウス</option><option value="concert-hall" selected>ホール</option><option value="arena">アリーナ</option></select></label>
+          </div>
+          <label class="session-motion"><input type="checkbox" id="session-motion" aria-describedby="live-description" checked> SESSIONで演奏に合わせて響きを変える</label>
+          <p id="live-description"></p>
+          <p id="live-result" aria-live="polite">上のモードを押すと、選んだ響きで仕上げます。</p>
+        </fieldset>
         <h3 class="optional-adjustments-heading">好みに合わせたいときだけ調整</h3>
         <fieldset id="finish-preferences" class="sound-color-panel">
           <legend id="finish-preferences-heading">仕上がりを自分好みに</legend>
@@ -199,15 +232,6 @@
           <p id="sound-color-result" aria-live="polite">原音の音色が選ばれています。</p>
           <p class="comparison-footnote">ラジオ・レコード・テープは帯域調整に加え、軽い歪み・ノイズ・揺れを使います。原音を残し、音量をそろえて比較できます。</p>
         </fieldset>
-        <fieldset id="live-settings" class="sound-color-panel">
-          <legend>LIVEの会場感</legend>
-          <div class="sound-color-controls">
-            <label for="live-venue">会場<select id="live-venue"><option value="live-house">ライブハウス</option><option value="concert-hall" selected>ホール</option><option value="arena">アリーナ</option></select></label>
-            <label for="live-intensity">会場感<select id="live-intensity"><option value="gentle">控えめ</option><option value="standard">標準</option><option value="vivid" selected>はっきり</option></select></label>
-          </div>
-          <p id="live-description">ホールの広がりと奥行きを、はっきり加えます。選択後、下のLIVEを押してください。</p>
-          <p id="live-result" aria-live="polite">会場を選ぶだけでは、現在のBは変わりません。</p>
-        </fieldset>
         <p id="finish-explanation" aria-live="polite">曲を読み込み、仕上がりの方向を選んでください。</p>
         <div class="dsp-actions"><button id="wav-button" class="button primary" disabled>処理済みBをWAV保存 ↓</button><button id="undo-finish" class="button" disabled>原音へ戻す</button></div>
         <p class="comparison-footnote">原音は書き換えません。測定上の問題がある候補は弱めて再試行し、最大3回で保留します。採用後も耳で確認してください。音質を保証するものではありません。</p>
@@ -241,7 +265,7 @@
         <div class="detail-grid"><section class="detail-panel"><h3>レベルの詳細</h3><dl><div><dt>Sample peak</dt><dd id="sample-peak">—</dd></div><div><dt>平均 RMS</dt><dd id="rms">—</dd></div><div><dt>0 dBFS以上のサンプル</dt><dd id="clipped">—</dd></div><div><dt>Side energy</dt><dd id="side">—</dd></div></dl></section><section class="detail-panel notes-panel"><h3><span class="local-dot"></span> 解析メモ</h3><p id="analysis-note">まだ解析結果はありません。</p><ul id="warnings"></ul><p class="measurement-note">LUFS / True Peakは開発中の測定実装です。規格適合認証はありません。DynamicsはLRAではありません。</p></section></div>
       </section>
       <details id="advanced-settings" class="advanced-panel"><summary>Advanced Settings</summary>
-        <p>通常の仕上げでは操作不要です。手動処理はAUTO / IMPACT / LIVEとは別に適用します。</p>
+        <p>通常の仕上げでは操作不要です。手動で設定した処理を原音に適用します。</p>
       <section class="dsp-panel" aria-labelledby="dsp-heading">
         <div class="section-heading"><h2 id="dsp-heading">音を整える <span>DSP CHAIN / 03</span></h2></div>
         <p>ゲイン → EQ → リミッター。毎回Aから処理します。設定を変更したら「AからBを生成」を押してください。</p>

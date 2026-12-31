@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Add independent **生感** (room) and **新方式** (virtual microphones) switches
+  for RECORD. Both are enabled when opening older projects.
+
+- Add RECORD for one-click virtual recording, with role-based microphones,
+  bounded spill and a separate take for matched comparison with the original
+  stem mix. Mixed songs and long WAVs use a shared room and bus processor.
+
+- Let SESSION respond to attacks and pauses in real time during rendering.
+  Early reflections and late ambience follow separate envelopes. The previous
+  response remains available and is selected when an older project opens.
+
+- Add SESSION for a close studio sound, with short reflections, level-sensitive
+  room returns and loudness-matched comparison. Available on streamed WAVs too.
+- Add optional role-based placement for STEMs and vocal/instrumental pairs.
+  Projects store the setting and earlier sessions open with placement off.
+
 ## 0.17.0 — instrument and lead/backing vocal separation
 
 - Add an optional PC-only `instruments` mode with six learned full-mix

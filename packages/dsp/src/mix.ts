@@ -2,6 +2,7 @@ import { validateAudio, type AudioData } from '@music-sync/shared';
 import { createBiquad } from './index.js';
 import { peakingCoefficients } from './processing.js';
 import { applyLiveToOwned, type LiveParameters } from './live.js';
+import { createRecordingStrip, type RecordingStrip } from './recording.js';
 import { applyDynamicEqToOwned, applyMultibandToOwned, type DynamicEqBand, type MultibandParameters } from './band-dynamics.js';
 
 export type MixStage = { kind: 'dc'; } | { kind: 'eq'; frequencyHz: number; gainDb: number; q: number }
@@ -10,6 +11,7 @@ export type MixStage = { kind: 'dc'; } | { kind: 'eq'; frequencyHz: number; gain
   | { kind: 'bass-center'; amount: number; crossoverHz: number }
   | { kind: 'width'; amount: number; crossoverHz: number }
   | { kind: 'balance'; leftDb: number; rightDb: number }
+  | { kind: 'recording'; parameters: RecordingStrip }
   | { kind: 'dynamics'; compressionDb: number; punchDb: number; referenceRms: number }
   | { kind: 'live'; parameters: LiveParameters };
 const finiteRange = (value: number, min: number, max: number) => {
@@ -24,6 +26,7 @@ export function renderMix(input: AudioData, stages: readonly MixStage[], prepare
   const sr = audio.sampleRate, channels = audio.channels, frames = channels[0].length;
   for (const stage of stages) {
     switch (stage.kind) {
+      case 'recording': createRecordingStrip(sr, channels.length, frames, stage.parameters)(audio); break;
       case 'dynamic-eq': applyDynamicEqToOwned(audio, stage.bands); break;
       case 'multiband': applyMultibandToOwned(audio, stage.parameters); break;
       case 'bass-center': {

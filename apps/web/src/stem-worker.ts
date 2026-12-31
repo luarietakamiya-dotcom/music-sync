@@ -5,7 +5,7 @@ import { decodeWav, readWavMetadata, readFlacMetadata } from './decode';
 
 export interface StemFileEntry { id: string; file: File; role: StemDescriptor['role']; gainDb: number; pan: number; muted: boolean; vocalRole?: StemDescriptor['vocalRole']; restorationEnabled?: boolean }
 export type StemWorkerRequest = { kind: 'stems-import'; mode: StemMode; tracks: StemFileEntry[]; autoBalance?: boolean; clarity?: boolean }
-  | { kind: 'file-stems'; mode: StemMode; tracks: StemFileEntry[]; autoBalance: boolean; clarity?: boolean; vocalSupport?: boolean; destination?: FileSystemFileHandle; studio?: StemStudioSettings; reference?: File }
+  | { kind: 'file-stems'; mode: StemMode; tracks: StemFileEntry[]; autoBalance: boolean; clarity?: boolean; vocalSupport?: boolean; destination?: FileSystemFileHandle; studio?: StemStudioSettings; reference?: File; recording?: number }
   | { kind: 'stem-repair-preview'; entry: StemFileEntry; studio: StemStudioSettings; destination?: FileSystemFileHandle }
   | { kind: 'stems-flac-result'; id: string; audio?: AudioData; error?: string };
 let working = false;
@@ -80,7 +80,7 @@ export function handleStemWorkerMessage(request: unknown): request is StemWorker
     return true;
   }
   if (data.kind === 'file-stems') {
-    void importFileStems(data.tracks, data.mode, data.autoBalance, data.destination, data.studio, data.reference, decodeEntry, data.clarity, data.vocalSupport)
+    void importFileStems(data.tracks, data.mode, data.autoBalance, data.destination, data.studio, data.reference, decodeEntry, data.clarity, data.vocalSupport, data.recording)
       .then(result => {
         const channels = [...('audio' in result ? result.audio.channels : []), ...(result.audition?.dry.channels ?? []), ...(result.audition?.studio.channels ?? [])];
         self.postMessage({ type: 'stem-result', studioCompared: !!data.studio || !!data.clarity, ...result }, { transfer: channels.map(ch => ch.buffer as ArrayBuffer) });

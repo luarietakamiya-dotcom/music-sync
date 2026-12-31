@@ -18,6 +18,7 @@ export type { MasteringOptions, MasteringPlan, MasteringResult } from './masteri
 export { autoMixMaster, AUTO_ENGINE_LIMITS } from './auto/engine.js';
 export type { AutoFinishResult, AutoFinishOptions, AutoProgress } from './auto/engine.js';
 export { AUTO_MODES, planMixCorrection } from './auto/mix-planner.js';
+export { planRecordingMics, planRecordingBus, recordingIsSafe } from './auto/recording.js';
 export type { AutoMode, MixCorrectionPlan } from './auto/mix-planner.js';
 export { detectProblems } from './auto/problem-detector.js';
 export { evaluateAutoQuality } from './auto/quality-evaluator.js';

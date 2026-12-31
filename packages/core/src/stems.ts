@@ -11,7 +11,11 @@ export type StemRole = keyof typeof STEM_ROLES;
 export type StemMode = 'stems' | 'vocal-instrumental';
 export interface StemDescriptor { id: string; name: string; role: StemRole; vocalRole?: 'lead' | 'backing'; restorationEnabled?: boolean; sampleRate: number; channels: number; frames: number; gainDb: number; pan: number; muted: boolean; presenceDip?: StemPresenceDip }
 export interface StemMixPlan { version: 1; mode: StemMode; sampleRate: number; frames: number; sourceBytes: number; busBytes: number; tracks: readonly Readonly<StemDescriptor>[] }
-export interface StemTrackReport { descriptor: StemDescriptor; analysis: AnalysisResult; restoration?: { enabled?: boolean; grain?: import('./grain-restoration.js').GrainRestorationReport; treble?: import('./treble-repair.js').TrebleRepairReport } }
+export interface StemTrackReport {
+  descriptor: StemDescriptor; analysis: AnalysisResult;
+  microphone?: { name: string; strip: import('@music-sync/dsp').RecordingStrip };
+  restoration?: { enabled?: boolean; grain?: import('./grain-restoration.js').GrainRestorationReport; treble?: import('./treble-repair.js').TrebleRepairReport };
+}
 export interface StemMixReport { version: 1; plan: StemMixPlan; tracks: StemTrackReport[]; attenuationDb: number; warnings: string[]; autoBalance?: StemBalancePlan; masking?: StemMaskingPlan; clarity?: import('./stem-clarity.js').StemClarityReport }
 export interface StemMixResult { audio: AudioData; analysis: AnalysisResult; report: StemMixReport }
 export function suggestStemRole(name: string): StemRole {

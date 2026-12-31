@@ -78,20 +78,22 @@ export function autoMixMaster(input: AudioData, mode: AutoMode = 'AUTO', options
       base.grain = { ...grain.report, status:'reverted', seconds:0, estimatedResidualReductionDb:0, explanation:'全体の品質判定に合わせ、ジャリつき補修を外して再調整しました。' };
     }
     const processingFeatures = grainApplied ? grainFeatures : features, processingPerceptual = grainApplied ? grainPerceptual : perceptual;
-    const mix = planMixCorrection(before, processingFeatures, mode, [1, 0.5, 0.25][iteration - 1], processingPerceptual, mode === 'LIVE' ? options.live ?? DEFAULT_LIVE_SELECTION : undefined);
+    const studio = mode === 'SESSION' || mode === 'RECORD';
+    const strengths = studio ? [1, 0.65, 0.25] : [1, 0.5, 0.25];
+    const mix = planMixCorrection(before, processingFeatures, mode, strengths[iteration - 1], processingPerceptual, options.live ?? DEFAULT_LIVE_SELECTION);
     if (iteration > 1) {
       mix.stages = mix.stages.filter(s => s.kind !== 'dynamics' && !(s.kind === 'eq' && s.gainDb > 0));
       if (mix.perceptual) mix.perceptual.decisions = mix.perceptual.decisions.filter(d => d.targetIssue !== 'dullness');
-      mix.explanations = ['初回の候補を採用せず、強調と追加ダイナミクスを外して控えめに再調整しました。',
+      mix.explanations = [mode === 'RECORD' ? '測定結果に合わせて仕上げを控えめに再調整しました。' : '初回の候補を採用せず、強調と追加ダイナミクスを外して控えめに再調整しました。',
         ...mix.explanations.filter(x => !x.includes('補いました') && !x.includes('立ち上がり') && !x.includes('揺れ'))];
     }
-    if (iteration === 3 && base.attempts.some(a => !a.objectiveQuality.accepted)) {
+    if ((iteration === 3 || studio) && base.attempts.some(a => !a.objectiveQuality.accepted)) {
       // No convincing correction benefit: preserve timbre instead of forcing a fix.
-      mix.stages = mix.stages.filter(s => s.kind === 'dc' || s.kind === 'balance' || s.kind === 'live');
+      mix.stages = mix.stages.filter(s => s.kind === 'dc' || s.kind === 'balance' || s.kind === 'live' || s.kind === 'recording');
       mix.perceptual!.skippedProcessing.push('Corrective DSP removed after unproven objective improvement');
       mix.perceptual!.decisions = [];
       mix.explanations = ['音色補正の効果を十分に確認できなかったため、追加の音色・帯域補正を見送りました。',
-        ...mix.explanations.filter(x => x.includes('DC') || x.includes('左右') || x.includes('会場') || x.includes('初期反射'))];
+        ...mix.explanations.filter(x => x.includes('DC') || x.includes('左右') || x.includes('会場') || x.includes('初期反射') || x.includes('仮想収録'))];
     }
     if (iteration > 1 && useRepair) {
       useRepair = false;

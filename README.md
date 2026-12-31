@@ -21,7 +21,7 @@ are implemented. The existing impact.67 desktop application is preserved outside
 new workspace; it is not rewritten, replaced or redistributed here.
 
 **Development checkout:** Single WAV files up to 20 minutes / 512 MiB can now be
-finished locally in chunks using AUTO, IMPACT or LIVE. Choose an output target,
+finished locally in chunks using AUTO, IMPACT, SESSION, LIVE or RECORD. Choose an output target,
 compare the measured candidate with Original and export WAV or MP3. [Long-audio migration and next steps](docs/long-audio.md).
 
 ## Separate a song into STEMs (PC only)
@@ -161,8 +161,8 @@ when you want filenames and full explanations in the downloaded detailed report.
 Choose **仕上がりを自分好みに** to combine vocal presence, bass, clarity,
 warmth, punch, width and density without setting DSP numbers. Select Auto,
 YouTube guide, streaming, CD loudness guide or retained dynamics as the output,
-then press AUTO / IMPACT / LIVE (or **この調整で仕上げる**). The destination
-goal is measured after colour and LIVE. The app shows requested and actual LUFS
+then press AUTO / IMPACT / SESSION / LIVE / RECORD (or **この調整で仕上げる**). The destination
+goal is measured after colour and room processing. The app shows requested and actual LUFS
 when safety limits prevent reaching the goal. CD selection adjusts loudness only;
 WAV export retains source rate with the selected Float32/PCM24/PCM16 format.
 [Design and Core usage](docs/finishing-preferences.md).
@@ -209,7 +209,7 @@ implemented. Do not open `index.html` with `file://`; serve the build over HTTP 
 - Pure TypeScript Core that can also be consumed in Node; Core's runtime packages
   remain separate from the Web-only ZIP library and optional MP3 encoder.
 
-For the main workflow: import a song, press **AUTO**, **IMPACT** or **LIVE**,
+For the main workflow, import a song, press **AUTO**, **IMPACT**, **SESSION**, **LIVE** or **RECORD**,
 compare **Original / Processed**, then export if you prefer the result. The engine
 adapts its Mix correction to measured input, analyzes the intermediate result,
 masters it, then checks quality. Failed candidates are weakened/replanned up to
@@ -217,15 +217,41 @@ three attempts; A and prior B remain untouched. Accepted candidates enable loudn
 match automatically. Technical controls are in collapsed **Advanced Settings**.
 Phase 7 adds temporal eight-band features, confidence/evidence-based restraint,
 conditional Dynamic EQ / three-band dynamics and objective-based re-evaluation.
-The main AUTO / IMPACT / LIVE controls stay simple; Advanced explains both chosen
+The main mode controls stay simple. Advanced explains both chosen
 and skipped changes. See [perceptual intelligence](docs/perceptual-intelligence.md)
 and [automatic finishing](docs/auto-finishing.md) for design and limits.
 
 Choose **音色・演出イコライザー** for warm/clear/vocal/bass EQ or AM radio,
 old record, cassette, telephone and next-room sound, with three simple strengths.
-Apply colour alone from Original, or include it after AUTO / IMPACT / LIVE.
+Apply colour alone from Original, or include it after AUTO / IMPACT / SESSION / LIVE / RECORD.
 Selection preserves existing B until a measured candidate is accepted. See
 [sound colour choices](docs/sound-color.md) for effects, gates and Core integration.
+
+For a [virtual recording](docs/virtual-recording.md), choose **生感** for
+room reflections and ambience, **新方式** for virtual microphones and tone,
+or both. Press **RECORD / 生演奏収録** to render a new B. Both switches
+start on. Turn both off to keep the usual corrections and mastering alone.
+Use A to hear the original. With stems, check the roles before using **新方式**.
+
+For a small room, press **SESSION** (`autoMixMaster(audio, 'SESSION')` in Core).
+Short stereo reflections and a damped tail follow the direct sound. The room
+send rolls off bass and ducks around attacks. Use **響きの強さ** to adjust it.
+**SESSIONで演奏に合わせて響きを変える** is on for new projects. It tracks
+attacks and gaps in the filtered audio, keeping early reflections low at
+onsets and letting the diffuse tail emerge in pauses. Both channels share
+one envelope. Switch it off and press SESSION again for the original short
+room. Projects saved before this control existed open with it off.
+Core callers can set `live: { venue: 'session-room', intensity: 'vivid', motion: false }`
+in SESSION options to render the earlier response.
+The finished stereo mix stays intact in A. The engine cannot identify individual
+instruments from their position in that mix.
+
+For separate tracks, check the roles, enable **生演奏の空間配置を使う** under
+**自動ミックスの詳細** and press **ミックスを作り直す**. This optional step
+rebuilds A from the original files, keeping the lead close, placing backing
+voices and drums further back and gently separating guitar and keys. Bass,
+wide or unstable tracks and explicit panning are protected. The setting defaults
+to off, including for older projects. You can then finish A with any mode.
 
 For **LIVE**, choose ライブハウス / ホール / アリーナ and 控えめ / 標準 /
 はっきり. The default is ホール・はっきり with a denser venue response, filtered

@@ -1,14 +1,14 @@
 import type { AudioData } from '@music-sync/shared';
-import { applyVenueToOwned, type LiveVenueId } from './live-venue.js';
+import { applyVenueToOwned, type LiveVenueId, type VenueParameters } from './live-venue.js';
 
-export interface LiveParameters {
-  venue: 'intimate-room' | 'small-hall' | LiveVenueId; wet: number; highpassHz: number; decaySeconds: number; preDelayMs: number;
+export interface LiveParameters extends Omit<VenueParameters, 'venue'> {
+  venue: 'intimate-room' | 'small-hall' | LiveVenueId;
 }
 /** Independent venue processor. Dry timing/length/channel count are preserved.
  * Owned candidate buffers only; public caller is renderMix, which clones input.
  */
 export function applyLiveToOwned(audio: AudioData, params: LiveParameters): void {
-  if (params.venue === 'live-house' || params.venue === 'concert-hall' || params.venue === 'arena') {
+  if (params.venue === 'live-house' || params.venue === 'concert-hall' || params.venue === 'arena' || params.venue === 'session-room') {
     applyVenueToOwned(audio, { ...params, venue: params.venue }); return;
   }
   const hall = params.venue === 'small-hall';

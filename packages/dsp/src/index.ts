@@ -2,6 +2,7 @@
 export { processAudio, defaultProcessingChain, validateProcessingChain, peakingCoefficients } from './processing.js';
 export type { ProcessingChain, ProcessingResult } from './processing.js';
 export { createVenueStream } from './live-venue.js';
+export { createRecordingStrip, type RecordingStrip } from './recording.js';
 export { renderMix } from './mix.js';
 export type { MixStage } from './mix.js';
 export type { DynamicEqBand, MultibandParameters } from './band-dynamics.js';
@@ -13,6 +14,7 @@ export { createGrainProcessor, type GrainSettings, type GrainProcessorReport } f
 export { fft } from './fft.js';
 export { createStemGain } from './stem-gain.js';
 export { createStemDuck } from './stem-duck.js';
+export { createStemStage, type StemStageParameters } from './stem-stage.js';
 export { humanDouble } from './human-double.js';
 export type BiquadCoefficients = readonly [number, number, number, number, number];
 

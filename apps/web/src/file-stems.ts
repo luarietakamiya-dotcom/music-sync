@@ -14,7 +14,7 @@ export async function needsFileMix(entries: StemFileEntry[]) {
     entries.reduce((n, entry) => n + entry.file.size, 0) > STEM_LIMITS.maxTotalFileBytes;
 }
 
-export async function importFileStems(entries: StemFileEntry[], mode: StemMode, autoBalance: boolean, destination?: FileSystemFileHandle, studio?: StemStudioSettings, reference?: File, decode?: (entry: StemFileEntry) => Promise<AudioData>, clarity = false, vocalSupport = true) {
+export async function importFileStems(entries: StemFileEntry[], mode: StemMode, autoBalance: boolean, destination?: FileSystemFileHandle, studio?: StemStudioSettings, reference?: File, decode?: (entry: StemFileEntry) => Promise<AudioData>, clarity = false, vocalSupport = true, recording?: number) {
   if (entries.length < 2 || entries.length > STEM_LIMITS.maxTracks || entries.reduce((n, entry) => n + entry.file.size, 0) > longStemInputBytes)
     throw new Error('長尺WAVは2〜16素材、合計1 GiB以内にしてください。');
   if (entries.some(entry => !(entry.file instanceof File) || !entry.file.size || !/\.(wav|flac)$/i.test(entry.file.name)))
@@ -54,7 +54,7 @@ export async function importFileStems(entries: StemFileEntry[], mode: StemMode, 
   const stream = await destination?.createWritable();
   try {
     await stream?.write(floatWavHeader(plan.sampleRate, 2, plan.frames));
-    const result = await renderFileStems(inputs, { mode, autoBalance, studio, clarity, vocalSupport, audition: !!studio || clarity, reference: refInfo && reference ? () => streamWavChunks(reference, refInfo) : undefined, blockFrames: LONG_WAV_LIMITS.chunkFrames,
+    const result = await renderFileStems(inputs, { mode, autoBalance, studio, clarity, vocalSupport, recording, audition: !recording && (!!studio || clarity), reference: refInfo && reference ? () => streamWavChunks(reference, refInfo) : undefined, blockFrames: LONG_WAV_LIMITS.chunkFrames,
       progress: (fraction, text, indeterminate) => self.postMessage({ type: 'stem-progress', fraction: indeterminate ? undefined : fraction, text }),
       async write(audio) {
         if (bus) { audio.channels.forEach((ch, i) => bus[i].set(ch, offset)); offset += audio.channels[0].length; return; }

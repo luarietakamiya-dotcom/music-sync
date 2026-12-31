@@ -1,4 +1,5 @@
 import './style.css';
+import { LIVE_INTENSITIES, recordingIsSafe } from '@music-sync/core';
 import {bindSeparationWorkspace} from './separation-workspace';
 import type {SeparatedFiles} from './separation-client';
 import { bindReferenceWorkspace } from './reference-workspace';
@@ -61,7 +62,9 @@ let importingSingle = false;
 let mixFile: CandidateFile | undefined;
 let stemModeExplicit = false;
 let pendingFile: CandidateFile | undefined, acceptedFile: CandidateFile | undefined;
-function discardPendingFile() { void pendingFile?.discard(); pendingFile = undefined; }
+let recordingFile: CandidateFile | undefined;
+function discardRecording() { void recordingFile?.discard(); recordingFile = undefined; }
+function discardPendingFile() { discardRecording(); void pendingFile?.discard(); pendingFile = undefined; }
 function discardAcceptedFile() { void acceptedFile?.discard(); acceptedFile = undefined; }
 let flacDecodeInFlight: Promise<unknown> = Promise.resolve();
 let selected: ComparisonSlot = 'a', plan: ComparisonPlan | undefined, matched = false;
@@ -70,6 +73,7 @@ const stemAudition = bindListeningTest({ song: getPlayer, context: () => context
   reports: () => plan?.match.available && sources.a && sources.b ? { a: sources.a.result, b: sources.b.result,
     aLabel: sources.a.stemMix ? 'STEMミックス A' : '原音 A', bLabel: sources.b.processing || sources.b.file ? '仕上がり B' : '比較音源 B' } : undefined,
   restore: () => { configurePlayer(); paint(); }, volume: () => Number(element<HTMLInputElement>('volume').value), time: seconds => time(seconds) });
+const finishModes = ['AUTO', 'IMPACT', 'SESSION', 'LIVE', 'RECORD'] as const;
 let autoMode: AutoMode = 'AUTO', finishReport: (Omit<AutoFinishResult, 'processed'> & { sourceMix?: StemMixReport }) | undefined;
 let stemEntries: StemFileEntry[] = [], stemNextId = 0, stemImportActive = false;
 let stemQueued = false;
@@ -97,6 +101,7 @@ function stemInputOptions() {
       maxDb:studioNumber('ref-max'),percent:studioNumber('ref-percent'),toleranceDb:studioNumber('ref-tolerance')} : null,
     autoBalance:stemMode.value==='vocal-instrumental' && stemAutoBalance.checked,
     clarity,vocalSupport:clarity && checked('stem-vocal-support'),
+    ...(checked('stem-stage') ? { stage: true } : {}),
   });
   return {signature,reference:stabilize ? element<HTMLInputElement>('stem-reference').files?.[0] : undefined};
 }
@@ -202,12 +207,48 @@ function updateColorSelection(): void {
   element('sound-color-bands').replaceChildren(...labels.map(label => { const span = document.createElement('span'); span.textContent = label; return span; }));
 }
 function liveSelection(): LiveSelection {
-  return { venue: element<HTMLSelectElement>('live-venue').value as LiveSelection['venue'], intensity: element<HTMLSelectElement>('live-intensity').value as LiveSelection['intensity'] };
+  return { venue: element<HTMLSelectElement>('live-venue').value as LiveSelection['venue'], intensity: element<HTMLSelectElement>('live-intensity').value as LiveSelection['intensity'],
+    ...(autoMode === 'SESSION' ? { motion: checked('session-motion') } : {}),
+    ...(autoMode === 'RECORD' ? { recordRoom: checked('record-room'), recordMic: checked('record-mic') } : {}) };
+}
+function recordingLabel(room: boolean, mic: boolean) {
+  if (room) return mic ? '生感＋新方式' : '生感のみ';
+  return mic ? '新方式のみ' : '両方オフ';
+}
+function recordingSummary(report?: StemMixReport) {
+  const mics = report?.tracks.flatMap(t => t.microphone ? [t.microphone] : []) ?? [];
+  if (!mics.length) return '曲全体に室内マイクの質感を加えました。';
+  return '仮想マイクを' + mics.length + '素材に適用しました。' + [...new Set(mics.map(m => m.name))].join('・') +
+    (mics.some(m => m.strip.bleed.length) ? '。ほかのマイクに届く小さな音も加えました。' : '。');
+}
+function checkRecording(before: AnalysisResult, after: AnalysisResult) {
+  if (autoMode === 'RECORD' && !recordingIsSafe(before, after))
+    throw new Error('仮想収録後の強弱や広がりが元のAから変わりすぎたため、現在のA/Bを保持しました。「控えめ」でお試しください。');
 }
 function updateLiveSelection(): void {
-  const selection = liveSelection(), intensity = { gentle: '控えめ', standard: '標準', vivid: 'はっきり' }[selection.intensity];
-  const descriptions = { 'live-house': '近いステージと短い壁の反射', 'concert-hall': 'ホールの広がりと奥行き', arena: '大きな客席へ広がる長い響き' };
-  element('live-description').textContent = `${descriptions[selection.venue]}を${intensity}に加えます。選択後、下のLIVEを押してください。`;
+  const room = checked('record-room'), mic = checked('record-mic');
+  element('record-choice').textContent = recordingLabel(room, mic) + (room || mic
+    ? 'で仕上げる。' + (mic ? 'STEMでは素材ごとにマイクを選びます。' : '部屋の響きを加えます。')
+    : '。通常の補正とマスタリングだけで仕上げる。');
+  const venue = LIVE_SPACES[liveSelection().venue].label;
+  const description = checked('session-motion')
+    ? '歌い出しやドラムの一打を近くに残し、音の合間に余韻が広がります。'
+    : '従来の短いスタジオの響きを使います。';
+  element('live-description').textContent = `SESSIONを押すと、${description} LIVEでは${venue}の客席で聴くような響きを加えます。`;
+}
+function showSpaceResult(space: LiveSelection | undefined, strength: number, recorded = false): void {
+  const intensity = { gentle: '控えめ', standard: '標準', vivid: 'はっきり' };
+  const response = space?.venue === 'session-room' ? (space.motion ? '演奏に合わせて余韻を調整しました。' : '従来の響きを使いました。') : '';
+  const note = response + (strength < 1 ? '測定結果に合わせて効果を弱めました。' : '');
+  if (autoMode === 'RECORD') {
+    const label = recordingLabel(!!space, recorded);
+    const amount = space || recorded ? '（' + intensity[space?.intensity ?? liveSelection().intensity] + '）' : '';
+    element('live-result').textContent = `適用済み：生演奏収録 · ${label}${amount}。${note}音量をそろえてA/B比較できます。`;
+    return;
+  }
+  element('live-result').textContent = space
+    ? `適用済み：${LIVE_SPACES[space.venue].label}（${intensity[space.intensity]}）。${note}音量をそろえてA/B比較できます。`
+    : '今回の仕上げでは演奏空間を追加していません。';
 }
 
 const time = (seconds: number) => {
@@ -318,6 +359,7 @@ function setBusy(value: boolean): void {
   element<HTMLButtonElement>('sound-color-apply').disabled = value || !sources.a?.audio;
   element<HTMLFieldSetElement>('sound-color-settings').disabled = value;
   element<HTMLFieldSetElement>('live-settings').disabled = value;
+  element<HTMLFieldSetElement>('record-settings').disabled = value;
   element<HTMLFieldSetElement>('finish-preferences').disabled = value;
   element<HTMLFieldSetElement>('stem-settings').disabled = value;
   element<HTMLButtonElement>('stem-render').disabled = value || stemEntries.length < 2;
@@ -327,7 +369,7 @@ function setBusy(value: boolean): void {
   element<HTMLButtonElement>('wav-button').disabled = value || !(sources.b?.processing || sources.b?.file);
   element<HTMLFieldSetElement>('dsp-settings').disabled = value;
   element<HTMLFieldSetElement>('master-settings').disabled = value;
-  for (const mode of ['AUTO', 'IMPACT', 'LIVE'] as const) {
+  for (const mode of finishModes) {
     element<HTMLButtonElement>(`mode-${mode}`).disabled = importingSingle || stemImportActive || !sources.a;
     element(`mode-${mode}`).setAttribute('aria-pressed', String(mode === autoMode));
   }
@@ -434,7 +476,7 @@ async function startWorker(id: number, slot: ComparisonSlot, name: string, messa
         worker?.terminate(); worker = undefined; selected = slot; importingSingle = false;
         rebuildPlayer(); showResult(); setBusy(false);
         setStatus(data.type === 'stream-result' ? '長尺WAVの分割解析が完了しました。原音の試聴ができます。' : '解析完了 · 音声はこの端末内だけで処理されました。');
-        if (data.type === 'stream-result') element('finish-explanation').textContent = 'AUTO・IMPACT・LIVEから選んでください。長尺WAVには曲全体の音量・ピーク補正と、モードに応じた処理を適用します。';
+        if (data.type === 'stream-result') element('finish-explanation').textContent = '仕上げモードを選んでください。長尺WAVには曲全体の音量・ピーク補正と、モードに応じた処理を適用します。';
         if (!onComplete) sounds.success();
         onComplete?.();
       } catch (error) { fail(error instanceof Error ? error.message : '比較を準備できませんでした。', id); }
@@ -448,7 +490,7 @@ function resetImportResult(slot: ComparisonSlot): void {
   discardAcceptedFile();
   element('preferences-result').textContent = '選択後、AUTOなどを押すと適用します。現在のBにはまだ適用していません。';
   element('master-outcome').textContent = '';
-  finishReport = undefined; colorReport = undefined; element('live-result').textContent = '会場を選び、LIVEを押してください。'; element('sound-color-result').textContent = '音色を選び、AUTOまたは音色の適用ボタンを押してください。'; element('finish-explanation').textContent = '曲を読み込み、仕上がりの方向を選んでください。'; element('finish-details').textContent = '';
+  finishReport = undefined; colorReport = undefined; element('live-result').textContent = '上のSESSION・LIVE・RECORDで響きを加えられます。'; element('sound-color-result').textContent = '音色を選び、AUTOまたは音色の適用ボタンを押してください。'; element('finish-explanation').textContent = '曲を読み込み、仕上がりの方向を選んでください。'; element('finish-details').textContent = '';
   delete sources.b;
   if (slot === 'a') { restoredStemNeedsRebuild=false; stemAudition.set(); element<HTMLInputElement>('stem-reference').value = ''; void mixFile?.discard(); mixFile = undefined; delete sources.a; stemEntries = []; committedStemInputs = []; renderStemList(); element('stem-status').textContent = '単体音源を読み込みます。STEMやボーカル＋伴奏は、素材をまとめて追加できます。'; }
   selected = 'a'; plan = undefined; matched = false;
@@ -621,13 +663,14 @@ async function addStemFiles(files: File[], forcedRole?: 'vocal' | 'instrumental'
   }
   await assembleStems(entries, mode);
 }
-async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitted?: () => void): Promise<void> {
+async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitted?: () => void, capture?: (source: Source) => void): Promise<void> {
   discardPendingFile(); importingSingle = false;
   stemQueued = false;
   const pending = entries.map(e => ({ ...e })), id = ++generation;
   worker?.terminate(); worker = undefined; player?.setSources({}, 0); stemImportActive = true;
   setBusy(true); setProgress(0); errorBox.hidden = true; setStatus('STEMの形式と同期条件を確認しています…');
-  element('stem-status').textContent = '読み込み中… 現在のA/Bは、合成が成功するまで保持しています。';
+  const micTake = !!capture && checked('record-mic');
+  element('stem-status').textContent = capture ? (micTake ? '仮想マイクで収録中です。' : '仕上げ用のミックスを準備中です。') + '元のAと素材は保持します。' : '読み込み中… 現在のA/Bは、合成が成功するまで保持しています。';
   let ready: Worker;
   let appliedStudio: StemStudioSettings | undefined;
   let appliedStemOptions: ReturnType<typeof stemInputOptions> | undefined;
@@ -638,7 +681,7 @@ async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitt
   ready.onmessage = (event: MessageEvent) => {
     if (id !== generation) return;
     const data = event.data;
-    if (data.type === 'stem-progress') { setProgress(data.fraction); setStatus(data.text); return; }
+    if (data.type === 'stem-progress') { setProgress(data.fraction); setStatus(micTake ? '仮想収録 · ' + data.text : data.text); return; }
     if (data.type === 'stem-capacity') {
       element('stem-capacity').textContent = `${data.tracks}素材 / ${(data.sampleRate / 1000).toFixed(1)} kHz。長さ ${time(data.seconds)} / 合成上限 ${time(data.maxSeconds)}。素材の展開容量 ${data.sourceMiB.toFixed(1)} / 384 MiB、合成 ${data.busMiB.toFixed(1)} / 96 MiB。`;
       return;
@@ -661,6 +704,21 @@ async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitt
     if (data.type === 'error') { fail(data.message, id, true); return; }
     if (data.type !== 'stem-result') return;
     if (stemQueued) { restartQueuedStems(); return; }
+    if (capture) {
+      // Keep this take separate from the A/B pair and the saved mix.
+      const original = sources.a!;
+      if (data.analysis.frames !== original.result.frames || data.analysis.sampleRate !== original.result.sampleRate ||
+          !!data.file !== !!original.file) {
+        fail('素材の長さや形式が変わりました。先に「ミックスを作り直す」を押してください。', id, true);
+        return;
+      }
+      recordingFile = pendingFile; pendingFile = undefined;
+      ready.terminate(); worker = undefined; stemImportActive = false; setBusy(false);
+      element('stem-status').textContent = '試聴用のAと素材は保持しています。' + (micTake ? recordingSummary(data.report) : '');
+      capture({ name: original.name, result: data.analysis, stemMix: data.report,
+        ...(data.file ? { file: data.file } : { audio: data.audio }) });
+      return;
+    }
     discardAcceptedFile();
     void mixFile?.discard(); mixFile = data.file ? pendingFile : undefined; pendingFile = undefined;
     setAcceptedFinishSettings(); element('finish-applied-summary').textContent = '';
@@ -675,9 +733,9 @@ async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitt
     delete sources.b; selected = 'a'; plan = undefined; matched = false; finishReport = undefined; colorReport = undefined;
     element('finish-details').textContent = ''; element('master-outcome').textContent = '';
     element('preferences-result').textContent = '合成したAに、選択中の仕上がり調整を適用できます。';
-    element('live-result').textContent = '合成したAからLIVEの候補を作れます。';
+    element('live-result').textContent = 'RECORDで「新方式」をオンにすると、素材ごとに仮想マイクを選んでBを作ります。Aはそのまま残ります。';
     element('sound-color-result').textContent = '合成したAから音色の候補を作れます。';
-    element('finish-explanation').textContent = 'STEMミックスをAに用意しました。AUTO / IMPACT / LIVEで仕上げて、A/B比較できます。';
+    element('finish-explanation').textContent = 'STEMミックスをAに用意しました。上のモードで仕上げて、A/B比較できます。';
     element('stem-status').textContent = `${pending.length}素材を読み込み、先頭から同期してAを作りました。${data.report.autoBalance ? `${data.report.autoBalance.explanation} ` : ''}${data.report.masking ? `${data.report.masking.explanation} ` : ''}${data.report.warnings.join(' ')} 素材ファイルは保持しています。`;
     if (data.studioCompared && !data.audition) element('stem-status').textContent += ' 音量をそろえて比較できる調整差は見つかりませんでした。';
     worker?.terminate(); worker = undefined; renderStemList(); rebuildPlayer(); showResult(); setBusy(false);
@@ -693,14 +751,15 @@ async function assembleStems(entries: StemFileEntry[], mode: StemMode, onCommitt
     appliedStemOptions=stemInputOptions();
     if (studio?.stabilize && !reference) throw new Error('安定化には比較用の原曲WAVを選んでください。');
     const clarity = mode === 'stems' && pending.length >= 3 && checked('stem-multitrack-auto');
-    const request = { mode, studio, clarity, vocalSupport: checked('stem-vocal-support'), reference: studio?.stabilize ? reference : undefined, tracks: pending, autoBalance: mode === 'vocal-instrumental' && stemAutoBalance.checked };
+    const request = { mode, studio, clarity, vocalSupport: checked('stem-vocal-support'), reference: studio?.stabilize ? reference : undefined, tracks: pending, autoBalance: mode === 'vocal-instrumental' && stemAutoBalance.checked,
+      ...(micTake ? { recording: LIVE_INTENSITIES[liveSelection().intensity] } : {}) };
     if (fileMode) {
       if (!navigator.storage?.getDirectory || !navigator.locks) throw new Error('このブラウザでは長尺STEMの一時保存を利用できません。');
       element('stem-capacity').textContent = '長尺WAVを分割して合成します。合成上限は20分・512 MiBです。';
       pendingFile = new CandidateFile();
       const destination = await pendingFile.handle;
       if (id === generation) ready.postMessage({ ...request, kind: 'file-stems', destination });
-    } else ready.postMessage({ ...request, kind: studio || clarity ? 'file-stems' : 'stems-import' });
+    } else ready.postMessage({ ...request, kind: capture || studio || clarity ? 'file-stems' : 'stems-import' });
   } catch (error) { fail(error instanceof Error ? error.message : 'STEMの読み込みに失敗しました。', id, true); }
 }
 function restartQueuedStems(): void {
@@ -715,6 +774,9 @@ stemZone.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation()
 element('stem-render').addEventListener('click', () => { if (!busy) void assembleStems(stemEntries, stemMode.value as StemMode); });
 element('stem-clear').addEventListener('click', () => { if (!busy) { element<HTMLInputElement>('stem-reference').value = ''; stemEntries = []; restoredStemNeedsRebuild=false; renderStemList(); element('stem-status').textContent = '素材リストをクリアしました。現在のA/Bは保持しています。新しい素材を追加できます。'; } });
 stemMode.addEventListener('change', () => { stemModeExplicit = true; element('stem-pair-inputs').hidden = stemMode.value !== 'vocal-instrumental'; element('stem-status').textContent = '素材の組み合わせを変更しました。読み込み済みの役割を確認して、ミックスを作り直してください。'; });
+element('stem-stage').addEventListener('change', () => {
+  element('stem-status').textContent = '空間配置を変更しました。「ミックスを作り直す」で試聴用のAに反映します。';
+});
 element('stem-vocal-support').addEventListener('change', () => { element('stem-status').textContent = '歌声の補助を変更しました。「ミックスを作り直す」で反映します。現在のA/Bは保持しています。'; });
 element('stem-multitrack-auto').addEventListener('change', () => { element('stem-status').textContent = '自動ミックスの設定を変更しました。「ミックスを作り直す」で反映します。'; });
 stemAutoBalance.addEventListener('change', () => { element('stem-status').textContent = '自動バランスの設定を変更しました。「ミックスを作り直す」で反映します。現在のA/Bは保持しています。'; });
@@ -820,10 +882,11 @@ function repairControls(): RepairControls {
 }
 function stemStudio(): StemStudioSettings | undefined {
   const restore = checked('studio-restore'), double = checked('guitar-double'), stabilize = checked('stem-stabilize');
-  if (!restore && !double && !stabilize) return undefined;
+  const stage = checked('stem-stage');
+  if (!restore && !double && !stabilize && !stage) return undefined;
   const repair = restore ? repairControls() : {};
   if (restore && (!repair.grain || repair.grain === 'off')) repair.grain = 'strong';
-  return { restore, repair, treble: trebleSelection(), doubleMs: studioNumber('double-ms'), doubleAmount: double ? studioNumber('double-amount') : 0,
+  return { restore, ...(stage ? { stage } : {}), repair, treble: trebleSelection(), doubleMs: studioNumber('double-ms'), doubleAmount: double ? studioNumber('double-amount') : 0,
     stabilize: stabilize ? { sensitivityDb: studioNumber('ref-sense'), repairMs: studioNumber('ref-duration'), maxDb: studioNumber('ref-max'),
       percent: studioNumber('ref-percent'), toleranceDb: studioNumber('ref-tolerance') } : undefined };
 }
@@ -833,7 +896,13 @@ for (const id of ['double-amount','grain-amount','master-aggression']) {
 }
 let acceptedFinishSettings: string | undefined;
 function finishSettingsSnapshot() {
-  const fields = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#output-profile, #finish-preferences input, #finish-preferences select, #sound-color-settings select, #live-settings select');
+  // Keep the order of snapshots saved before the space controls moved above the preferences.
+  const fields = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#output-profile, #finish-preferences input, #finish-preferences select, #sound-color-settings select'),
+    element<HTMLSelectElement>('live-venue'), element<HTMLSelectElement>('live-intensity')];
+  if (autoMode === 'SESSION' && checked('session-motion')) fields.push(element<HTMLInputElement>('session-motion'));
+  // Legacy RECORD snapshots had both effects enabled and no switch fields.
+  if (autoMode === 'RECORD') for (const id of ['record-room', 'record-mic'])
+    if (!checked(id)) fields.push(element<HTMLInputElement>(id));
   return JSON.stringify([autoMode, referenceWorkspace.signature(), ...Array.from(fields, field => [field.id, field.value, field instanceof HTMLInputElement ? field.checked : undefined])]);
 }
 function updatePendingFinishSettings() {
@@ -841,7 +910,7 @@ function updatePendingFinishSettings() {
   note.hidden = !sources.b || !acceptedFinishSettings || acceptedFinishSettings === finishSettingsSnapshot();
   note.textContent = '設定を変更しました。「この調整で仕上げる」を押すと、新しいBに反映します。';
 }
-for (const id of ['finish-preferences', 'sound-color-settings', 'live-settings']) {
+for (const id of ['finish-preferences', 'sound-color-settings', 'live-settings', 'record-settings']) {
   element(id).addEventListener('input', updatePendingFinishSettings);
   element(id).addEventListener('change', updatePendingFinishSettings);
 }
@@ -874,15 +943,19 @@ async function finishLong(file: File, before: AnalysisResult, name: string, sour
       }
       if (data.type !== 'long-result') { fail(data.message ?? '長尺WAVの候補を作成できませんでした。', id, true); return; }
       try {
-        const comparison = createComparisonPlan(before, data.result);
+        checkRecording(sources.a!.result, data.result);
+        const comparison = createComparisonPlan(sources.a!.result, data.result);
+        discardRecording();
         discardAcceptedFile(); acceptedFile = temp; pendingFile = undefined;
         const acceptedSource: Source = { file: data.file, result: data.result, name: name.replace(/\.wav$/i, '') + '-' + mode + '.wav' };
         sources.b = acceptedSource;
         plan = comparison; selected = 'b'; matched = comparison.match.available;
         finishReport = undefined; colorReport = undefined;
-        element('finish-details').textContent = JSON.stringify({ mode, gainDb: data.gainDb, target: data.target, grain: data.grain, repair: data.repair, preferences: data.preferences, reference:data.reference, differenceDb: data.differenceDb }, null, 2);
+        showSpaceResult(data.space, data.preferences.strength, data.recorded);
+        element('finish-details').textContent = renderDetails({ mode, space: data.space, recorded: data.recorded, microphones: sourceMix?.tracks.map(t => t.microphone), gainDb: data.gainDb, target: data.target, grain: data.grain, repair: data.repair, preferences: data.preferences, reference:data.reference, differenceDb: data.differenceDb });
         ready.terminate(); worker = undefined; rebuildPlayer(); setBusy(false); showResult();
         element('finish-explanation').textContent = mode + 'の候補を用意しました。' + data.explanations.join(' ') + '曲全体の音量を ' + data.gainDb.toFixed(1) + ' dB 調整しました。';
+        if (data.recorded) element('finish-explanation').textContent += recordingSummary(sourceMix);
         const applied = (Object.keys(DEFAULT_FINISH_CONTROLS) as (keyof FinishControls)[]).filter(key => data.preferences?.appliedControls[key]).map(key => FINISH_CONTROL_LABELS[key]);
         element('preferences-result').textContent = OUTPUT_PROFILES[output].label + '：目標 ' + data.target.toFixed(1) + ' LUFS、実測 ' + data.result.integratedLufs.toFixed(1) + ' LUFS。' +
           (applied.length ? '適用済み：' + applied.join('・') + '。' : '') + (data.preferences?.strength < 1 ? '測定条件に合わせて調整量を弱めました。' : '') + (data.preferences?.skipped.join(' ') ?? '');
@@ -955,7 +1028,7 @@ async function previewBatch(value:BatchPreview) {
     element<HTMLInputElement>('stem-reference').value='';renderStemList();
     selected='b';plan=comparison;matched=comparison.match.available;finishReport=undefined;colorReport=undefined;setAcceptedFinishSettings();
     element('finish-explanation').textContent='一括仕上げの候補を読み込みました。Original / Processedを音量をそろえて比較できます。 '+(value.notes??[]).join(' ');
-    element('finish-details').textContent=JSON.stringify({workflow:'batch',explanations:value.notes??[],before:value.before,after:value.after},null,2);element('finish-applied-summary').textContent='';element('reference-result').textContent='';
+    element('finish-details').textContent=renderDetails({workflow:'batch',explanations:value.notes??[],before:value.before,after:value.after});element('finish-applied-summary').textContent='';element('reference-result').textContent='';
     element('master-outcome').textContent='';element('live-result').textContent='一括仕上げで採用した候補です。処理内容は仕上げの説明に表示しています。';element('sound-color-result').textContent='一括仕上げで採用した候補です。';
     element('stem-status').textContent='完成曲を一括仕上げから読み込みました。新しいSTEMは別途追加できます。';element('input-capacity').textContent='一括仕上げで選んだ曲をファイルとして保持しています。原音と仕上がりを比較し、別の候補も作れます。';
     element('preferences-result').textContent='一括仕上げで採用した音声です。各曲の共通音量は一括処理の一覧に表示しています。';
@@ -964,7 +1037,7 @@ async function previewBatch(value:BatchPreview) {
   }finally{if(!committed){void raw.discard();void finished.discard();}}
 }
 
-const sessionControlSelector = '#output-profile, #finish-preferences input, #finish-preferences select, #sound-color-settings select, #live-settings select, #dsp-settings input, #dsp-settings select, #master-settings input, #stem-settings input, #stem-settings select, #volume';
+const sessionControlSelector = '#output-profile, #finish-preferences input, #finish-preferences select, #sound-color-settings select, #live-settings select, #session-motion, #record-settings input, #dsp-settings input, #dsp-settings select, #master-settings input, #stem-settings input, #stem-settings select, #volume';
 function sessionFields() {
   return Array.from(document.querySelectorAll<HTMLInputElement|HTMLSelectElement>(sessionControlSelector))
     .filter(field=>field.id && !(field instanceof HTMLInputElement && field.type==='file'));
@@ -1066,7 +1139,15 @@ async function openProjectSession(file:File) {
     const restored=await restoreProjectSession({manifest:imported.manifest as ProjectManifest,assets:new Map(imported.assetEntries as [string,File][])},{
       signal:controller.signal,inspect:inspectSessionAudio,
       progress:(fraction,text)=>{setProgress(fraction);setStatus(text);},
-      validateSettings:settings=>{validateSessionControls(settings.controls);if(settings.controls['stem-mode']!==settings.stemMode)throw new Error('素材の組み合わせ設定が一致しません。');},
+      validateSettings: settings => {
+        // Projects saved before instrument placement have a dry stage.
+        if (!Object.hasOwn(settings.controls, 'stem-stage')) settings.controls['stem-stage'] = false;
+        if (!Object.hasOwn(settings.controls, 'session-motion')) settings.controls['session-motion'] = false;
+        if (!Object.hasOwn(settings.controls, 'record-room')) settings.controls['record-room'] = true;
+        if (!Object.hasOwn(settings.controls, 'record-mic')) settings.controls['record-mic'] = true;
+        validateSessionControls(settings.controls);
+        if (settings.controls['stem-mode'] !== settings.stemMode) throw new Error('素材の組み合わせ設定が一致しません。');
+      },
     });
     controller.signal.throwIfAborted();if(id!==generation)return;
     const restoredReference=restored.soundReference?await readSoundReference(restored.soundReference.file,controller.signal):undefined;
@@ -1153,17 +1234,30 @@ async function exportCurrentAudio(easy=false):Promise<void> {
   }catch(error){fail(error instanceof Error?error.message:'書き出しを開始できませんでした。',id,true);}
 }
 
-type ProcessingRunOptions = { downloadOnSuccess?: boolean };
+type ProcessingRunOptions = { downloadOnSuccess?: boolean; take?: Source };
 async function runProcessing(kind: 'process' | 'master' | 'auto' | 'color' | 'export', runOptions: ProcessingRunOptions = {}): Promise<void> {
   if (busy) return;
   if (kind === 'export') { await exportCurrentAudio(runOptions.downloadOnSuccess === true); return; }
-  if(kind==='auto'&&restoredStemNeedsRebuild){
+  if (kind === 'auto' && autoMode === 'RECORD' && !runOptions.take && sources.a?.stemMix && stemEntries.length >= 2) {
+    // A restored project or pending edits need a separate take even without microphones.
+    let needsTake: boolean;
+    try { needsTake = checked('record-mic') || hasPendingStemInputs(); }
+    catch (error) { showError(String(error)); return; }
+    if (needsTake) {
+      await assembleStems(stemEntries, stemMode.value as StemMode, undefined, take => {
+        void runProcessing('auto', { ...runOptions, take });
+      });
+      return;
+    }
+    element('stem-status').textContent = '現在のSTEMミックスAから、仮想マイクを加えずに仕上げます。';
+  }
+  if(kind==='auto'&&restoredStemNeedsRebuild&&!runOptions.take){
     await assembleStems(stemEntries,stemMode.value as StemMode,()=>{void runProcessing('auto',runOptions);});return;
   }
   // Intent belongs to this operation's closure; stale/cancelled generations cannot save an old B.
   const downloadAfter = kind === 'auto' && runOptions.downloadOnSuccess === true;
-  const preparationError = (message: string) => { showError(message); if (downloadAfter) setEasyStatus('自動保存は行っていません。' + message); };
-  const source = sources.a;
+  const preparationError = (message: string) => { if (runOptions.take) { discardRecording(); rebuildPlayer(); } showError(message); if (downloadAfter) setEasyStatus('自動保存は行っていません。' + message); };
+  const source = runOptions.take ?? sources.a;
   const requestedSettings = finishSettingsSnapshot();
   const requestedReference=referenceWorkspace.selection();
   let studioFinish;
@@ -1218,6 +1312,7 @@ async function runProcessing(kind: 'process' | 'master' | 'auto' | 'color' | 'ex
     let acceptedForDownload: Source | undefined;
     try {
       if (data.type === 'processed') {
+        if (kind === 'auto') checkRecording(sources.a!.result, data.result);
         const nextPlan = createComparisonPlan(sources.a!.result, data.result);
         sources.b = { audio: data.audio, result: data.result, name: `${source.name.replace(/\.(wav|flac)$/i, '')} · ${data.finishing ? data.finishing.mode : data.mastering ? 'Master' : data.soundColor ? SOUND_COLOR_PRESETS[data.soundColor.selection.preset as SoundColorSelection['preset']].label : 'DSP'}.wav`,
           processing: { chain: data.chain, maxReductionDb: data.maxReductionDb, peakGuardDb: data.peakGuardDb } };
@@ -1231,7 +1326,7 @@ async function runProcessing(kind: 'process' | 'master' | 'auto' | 'color' | 'ex
         element('reference-result').textContent=finishReport?.reference ? [...finishReport.reference.explanations,...finishReport.reference.reasons].join(' ') : '';
         setAcceptedFinishSettings(finishReport ? requestedSettings : undefined);
         element('finish-applied-summary').textContent = '';
-        if (finishReport && sources.a?.stemMix) finishReport.sourceMix = sources.a.stemMix;
+        if (finishReport && source.stemMix) finishReport.sourceMix = source.stemMix;
         const preferences = finishReport?.preferences;
         element('preferences-result').textContent = preferences
           ? `適用済み：${OUTPUT_PROFILES[preferences.selection.output].label}。目標 ${preferences.requestedLufs.toFixed(1)} LUFS → 実測 ${preferences.actualLufs!.toFixed(1)} LUFS。${preferences.explanations.join(' ')} 選択だけでは現在のBは変わりません。`
@@ -1242,24 +1337,25 @@ async function runProcessing(kind: 'process' | 'master' | 'auto' | 'color' | 'ex
           : '今回のBには音色・演出プリセットを適用していません。';
         if (finishReport) {
           const lastMix = finishReport.attempts.at(-1)?.mix;
+          const recorded = lastMix?.stages.some(stage => stage.kind === 'recording');
+          if (recorded) finishReport.explanations.unshift(recordingSummary(source.stemMix));
           const hasTone = !!lastMix?.stages.some(stage => stage.kind !== 'dc') || !!finishReport.preferences?.attempts.at(-1)?.plan.stages.length || !!finishReport.soundColor;
           element('finish-applied-summary').textContent = describeFinishingChange(finishReport.before.durationSeconds, finishReport.treble, hasTone, finishReport.grain);
-          const mix = finishReport.attempts.at(-1)?.mix, live = mix?.liveSelection;
-          element('live-result').textContent = live ? `適用済み：${LIVE_SPACES[live.venue].label}（${{ gentle: '控えめ', standard: '標準', vivid: 'はっきり' }[live.intensity]}）。${mix!.strength < 1 ? '測定条件に合わせて効果を弱めて採用しました。' : '選んだ会場感で候補を用意しました。'} 原音と音量をそろえて比較できます。` : '今回のBにはLIVEの会場感を加えていません。';
+          showSpaceResult(lastMix?.liveSelection, lastMix?.strength ?? 1, recorded);
           element('finish-explanation').textContent = `${finishReport.mode}の候補を用意しました。${finishReport.explanations.join(' ')} 音量をそろえて原音と比較できます。`;
           element('finish-details').textContent = formatFinishingDetails(finishReport!);
           setStatus('Finalizing · 完成候補を用意しました。Original / Processedで聴き比べてください。');
         } else if (colorReport) {
           element('live-result').textContent = '今回のBは音色処理のみです。LIVEの会場感は加えていません。';
           element('finish-explanation').textContent = `${SOUND_COLOR_PRESETS[colorReport.selection.preset].label}の候補を用意しました。原音と聴き比べてください。`;
-          element('finish-details').textContent = JSON.stringify(colorReport, null, 2);
+          element('finish-details').textContent = renderDetails(colorReport);
           setStatus('音色処理完了 · Original / Processedで聴き比べてください。');
         } else { element('live-result').textContent = '今回のBはAdvanced Settingsの処理結果です。'; element('finish-explanation').textContent = 'Advanced Settingsの処理結果をBに設定しました。'; element('finish-details').textContent = ''; }
         if (downloadAfter && data.finishing?.status === 'accepted') acceptedForDownload = sources.b;
       } else if (data.type === 'rejected') {
         if (data.finishing) {
           finishReport = data.finishing;
-          if (finishReport && sources.a?.stemMix) finishReport.sourceMix = sources.a.stemMix;
+          if (finishReport && source.stemMix) finishReport.sourceMix = source.stemMix;
           if (finishReport?.preferences) element('preferences-result').textContent = '選んだ仕上がり調整を安全に適用できませんでした。原音と既存Bを保持しています。';
           element('finish-explanation').textContent = `候補を採用しませんでした。${finishReport!.reasons.join(' ')} 原音と既存のProcessedは保持しています。`;
           element('finish-details').textContent = formatFinishingDetails(finishReport!);
@@ -1283,7 +1379,9 @@ async function runProcessing(kind: 'process' | 'master' | 'auto' | 'color' | 'ex
     fail(`仕上げ処理が停止しました。原音は保持しています。${event.message ? ` 詳細：${event.message}` : '画面を再読み込みしてお試しください。'}`, id, true);
   };
   // Structured clone preserves the original source. Terminating the Worker cancels jobs.
-  worker.postMessage({ kind, reference:kind==='auto'?requestedReference:undefined, ...(kind === 'auto' ? studioFinish : {}), treble: trebleSelection(), audio: source.audio, sourceMix: source.stemMix, chain, options, mode: autoMode, soundColor: colorSelection(), live: liveSelection(), preferences: finishingPreferences() });
+  // Only the intermediate take belongs exclusively to this job. Never detach A or B.
+  const transfer = runOptions.take ? source.audio.channels.map(c => c.buffer as ArrayBuffer) : [];
+  worker.postMessage({ kind, reference:kind==='auto'?requestedReference:undefined, ...(kind === 'auto' ? studioFinish : {}), treble: trebleSelection(), audio: source.audio, sourceMix: source.stemMix, chain, options, mode: autoMode, soundColor: colorSelection(), live: liveSelection(), preferences: finishingPreferences() }, transfer);
 }
 outputProfile.addEventListener('change', () => { updateOutputProfile(); updatePendingFinishSettings(); });
 
@@ -1299,7 +1397,7 @@ function prepareEasyFinish() {
   element<HTMLSelectElement>('grain-mode').value = 'off';
   colorSelect.value = 'none'; colorIntensity.value = 'standard';
   outputProfile.value = output;
-  for (const mode of ['AUTO','IMPACT','LIVE']) element('mode-' + mode).setAttribute('aria-pressed', String(mode === 'AUTO'));
+  for (const mode of finishModes) element('mode-' + mode).setAttribute('aria-pressed', String(mode === 'AUTO'));
   updateOutputProfile(); updateColorSelection(); updatePendingFinishSettings();
 }
 easyFinishButton.addEventListener('click', () => {
@@ -1336,12 +1434,14 @@ colorIntensity.addEventListener('change', updateColorSelection);
 updateColorSelection();
 element('live-venue').addEventListener('change', updateLiveSelection);
 element('live-intensity').addEventListener('change', updateLiveSelection);
+element('session-motion').addEventListener('change', updateLiveSelection);
+element('record-settings').addEventListener('change', updateLiveSelection);
 updateLiveSelection();
 element('process-button').addEventListener('click', () => runProcessing('process'));
 element('wav-button').addEventListener('click', () => runProcessing('export'));
 element('master-button').addEventListener('click', () => runProcessing('master'));
 element('master-settings').addEventListener('input', updateMasteringPlan);
-for (const mode of ['AUTO', 'IMPACT', 'LIVE'] as const) element(`mode-${mode}`).addEventListener('click', () => {
+for (const mode of finishModes) element(`mode-${mode}`).addEventListener('click', () => {
   if (importingSingle || stemImportActive) return;
   if (!sources.a) return;
   if (busy) cancel();
@@ -1443,6 +1543,11 @@ const separationWorkspace=bindSeparationWorkspace({
 window.addEventListener('pagehide', event => { separationWorkspace.cancel();batchWorkspace.cancel(); sounds.cancel(); sessionAbort?.abort(); if (!event.persisted) { sounds.destroy(); exportSettings.dispose(); referenceWorkspace.dispose(); batchWorkspace.destroy();separationWorkspace.destroy();separatedGroups.splice(0).forEach(group=>group.release()); } stemSolo.close(); stemAudition.close(); player?.stop(); if (!event.persisted) { stemAudition.set(); void mixFile?.discard(); discardPendingFile(); discardAcceptedFile(); worker?.terminate(); void context?.close(); } });
 setBusy(false);
 
+// A/B waveforms are redrawn from their audio when a project opens. Embedding
+// repeated min/max arrays in the details can exceed the project text budget.
+function renderDetails(value: unknown) {
+  return JSON.stringify(value, (key, data) => key === 'waveform' ? undefined : data, 2);
+}
 function formatFinishingDetails(report: Omit<AutoFinishResult, 'processed'>): string {
   const last = report.attempts.at(-1);
   return [
@@ -1451,6 +1556,6 @@ function formatFinishingDetails(report: Omit<AutoFinishResult, 'processed'>): st
     'Processing Decisions', JSON.stringify(last?.mix.perceptual?.decisions ?? [], null, 2),
     'Skipped Processing', JSON.stringify(last?.mix.perceptual?.skippedProcessing ?? [], null, 2),
     'Quality Evaluation', JSON.stringify(last?.objectiveQuality ?? {}, null, 2),
-    'Complete report / all attempts', JSON.stringify(report, null, 2),
+    'Complete report / all attempts', renderDetails(report),
   ].join('\n\n');
 }

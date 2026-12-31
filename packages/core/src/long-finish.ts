@@ -1,7 +1,9 @@
 import type { AnalysisResult, AudioData } from '@music-sync/shared';
-import { createBiquad, createVenueStream, peakingCoefficients } from '@music-sync/dsp';
-import { AUTO_MODES, type AutoMode } from './auto/mix-planner.js';
-import { LIVE_SPACES, LIVE_INTENSITIES, validateLiveSelection, type LiveSelection } from './auto/live-strategy.js';
+import { createBiquad, createRecordingStrip, createVenueStream, peakingCoefficients } from '@music-sync/dsp';
+import { planRecordingBus } from './auto/recording.js';
+import { AUTO_MODES, selectSpace, type AutoMode } from './auto/mix-planner.js';
+import { baseMasterTarget } from './auto/mastering-planner.js';
+import { LIVE_SPACES, LIVE_INTENSITIES, roomResponse, spaceExplanation, validateLiveSelection, type LiveSelection } from './auto/live-strategy.js';
 import { OUTPUT_PROFILES, type OutputProfileId } from './finishing-preferences.js';
 
 export function createLongMix(before: AnalysisResult, mode: AutoMode, live: LiveSelection, strength: number) {
@@ -15,16 +17,20 @@ export function createLongMix(before: AnalysisResult, mode: AutoMode, live: Live
   const explanations: string[] = [];
   if (offsets.some(Boolean)) explanations.push('音の中心のずれを補正しました。');
   if (punch) explanations.push('立ち上がりが聞こえる帯域を少し強調しました。');
-  if (mode === 'LIVE') {
-    validateLiveSelection(live);
-    const venue = LIVE_SPACES[live.venue];
+  if (mode === 'LIVE' || mode === 'SESSION' || mode === 'RECORD') validateLiveSelection(live);
+  const recording = mode === 'RECORD' && live.recordMic !== false ? createRecordingStrip(before.sampleRate, before.channels, before.frames,
+    planRecordingBus(before, strength * LIVE_INTENSITIES[live.intensity])) : undefined;
+  if (recording) explanations.push('仮想収録で低音と輪郭を整え、音にわずかな丸みを加えました。');
+  const space = selectSpace(mode, live);
+  if (space) {
+    const venue = LIVE_SPACES[space.venue];
     const wide = (before.sideEnergyPercent ?? 0) > 35 || (before.stereoCorrelation ?? 1) < 0.25;
     room = createVenueStream(before.sampleRate, before.frames, offsets.map(() => 10 ** (before.rmsDbfs! / 20)), {
-      ...venue, venue: live.venue, highpassHz: 220, wet: venue.wet * LIVE_INTENSITIES[live.intensity] * strength * (wide ? 0.55 : 1),
+      ...venue, ...roomResponse(space), venue: space.venue, highpassHz: 220, wet: venue.wet * LIVE_INTENSITIES[space.intensity] * strength * (wide ? 0.55 : 1),
     });
-    explanations.push(venue.label + 'の初期反射と残響を加えました。');
+    explanations.push(spaceExplanation(space));
   }
-  return { explanations, toneChanged: punch || !!room, processOwned(chunk: AudioData) {
+  return { explanations, space, recorded: !!recording, toneChanged: punch || !!room || !!recording, processOwned(chunk: AudioData) {
     chunk.channels.forEach((channel, c) => {
       if (!offsets[c] && !filters[c]) return;
       for (let i = 0; i < channel.length; i++) {
@@ -32,6 +38,7 @@ export function createLongMix(before: AnalysisResult, mode: AutoMode, live: Live
         channel[i] = filters[c] ? filters[c](centered) : centered;
       }
     });
+    recording?.(chunk);
     room?.(chunk);
   } };
 }
@@ -43,7 +50,7 @@ export function longMasterGain(mix: AnalysisResult, mode: AutoMode, output: Outp
   if (lufs === null || peak === null || !Object.hasOwn(OUTPUT_PROFILES, output)) throw new Error('仕上げに必要な音量を測定できません。');
   if (![0, 1, 2, 3].includes(density)) throw new Error('音圧・密度の指定が不正です。');
   const config = AUTO_MODES[mode];
-  const target = OUTPUT_PROFILES[output].targetLufs ?? (mode === 'AUTO' && lufs >= -18 && lufs <= -14 ? lufs : config.targetLufs) + Math.max(0, aggression - 35) / 65 * 2 + density * 0.6;
+  const target = OUTPUT_PROFILES[output].targetLufs ?? baseMasterTarget(mode, lufs) + Math.max(0, aggression - 35) / 65 * 2 + density * 0.6;
   const gainDb = Math.min(liftAllowance(config.maxLiftLu, aggression), Math.max(-12, target - lufs), -1.001 - peak);
   return { target, gainDb };
 }

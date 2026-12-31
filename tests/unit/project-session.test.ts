@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {analyzeAudio,encodeFloatWav,planStemMix,mixStems,type AudioData} from '@music-sync/core';
+import {analyzeAudio,defaultProcessingChain,encodeFloatWav,planStemMix,mixStems,type AudioData} from '@music-sync/core';
 import {decodeWav} from '../../apps/web/src/decode';
 import {captureProjectSession,restoreProjectSession,type SessionCaptureInput,type SessionInspectionInput,type ProjectInspectionOptions} from '../../apps/web/src/project-session';
 import {exportProject,importProject} from '../../apps/web/src/project-archive';
@@ -48,6 +48,15 @@ it('checks host settings and archive/schema references before any audio hydratio
  const state=imported.manifest.state as {sources:{a:{data:{planes:string[]}}}};
  state.sources.a.data.planes=['missing'];
  await expect(restoreProjectSession(imported,{inspect:counted})).rejects.toThrow();expect(calls).toBe(0);
+});
+
+it('restores the negative gain recorded by the true peak guard after SESSION', async () => {
+ const input=fixture();
+ input.autoMode='SESSION';
+ input.sources.b!.processing={chain:defaultProcessingChain(),maxReductionDb:0.6,peakGuardDb:-0.08};
+ const restored=await restoreProjectSession(await archive(input),{inspect});
+ expect(restored.sources.b!.processing).toEqual(input.sources.b!.processing);
+ expect(restored.autoMode).toBe('SESSION');
 });
 
 it('rejects malformed controls, export settings, stem gain/IDs and forged processing before hydration',async()=>{

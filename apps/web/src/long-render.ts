@@ -97,6 +97,7 @@ export async function renderLong(request: LongRenderRequest, reportProgress: (fr
       if (decision.preservationExplanation) repairReport={...repairReport,explanation:decision.preservationExplanation};
       const referenced=request.reference?await finishReferenceFile({file:candidate,analysis:result,original:before},request.reference,destination,(fraction,text)=>reportProgress(.65+.35*fraction,text)):undefined;
       return { file: referenced?.file??candidate, result:referenced?.analysis??result, reference:referenced?.reference, gainDb, target, grain:grainReport, repair: repairReport, differenceDb, toneApplied:referenced?.reference.status==='accepted'|| differenceDb > -50 && (render.toneChanged || renderPreferences.applied || grainReport.status === 'applied'),
+        space: render.space, recorded: render.recorded,
         preferences: { requested: { ...controls }, appliedControls: renderPreferences.appliedControls, strength, skipped: renderPreferences.skipped, explanations: renderPreferences.explanations },
         explanations: [...new Set([...(decision.preservationExplanation ? [decision.preservationExplanation] : []),grainReport.explanation, ...render.explanations, ...renderPreferences.explanations, ...renderPreferences.skipped, repairReport.explanation,...(referenced?.reference.explanations??[]),...(referenced?.reference.reasons??[])])] };
     }

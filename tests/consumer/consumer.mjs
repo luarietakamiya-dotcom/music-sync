@@ -8,6 +8,7 @@ const expected = ['planSeparation','renderSeparation','SEPARATION_LIMITS','creat
   'autoMixMaster', 'planMixCorrection', 'detectProblems', 'evaluateAutoQuality', 'analyzeAdaptiveFeatures', 'analyzePerceptualFeatures', 'PerceptualAnalyzer', 'PERCEPTUAL_BANDS', 'detectPerceptualProblems', 'evaluatePerceptualQuality', 'createBlindComparison',
   'SOUND_COLOR_INTENSITIES', 'SOUND_COLOR_POLICY', 'SOUND_COLOR_PRESETS', 'applySoundColor', 'evaluateSoundColorQuality', 'planSoundColor', 'validateSoundColorSelection',
   'LIVE_SPACES', 'LIVE_INTENSITIES', 'DEFAULT_LIVE_SELECTION', 'validateLiveSelection',
+  'planRecordingBus', 'planRecordingMics', 'recordingIsSafe',
   'DEFAULT_FINISH_CONTROLS', 'FINISH_CONTROL_LABELS', 'OUTPUT_PROFILES', 'validateFinishingPreferences', 'planFinishControls', 'applyFinishingPreferences',
   'STEM_LIMITS', 'STEM_ROLES', 'suggestStemRole', 'planStemMix', 'createStemMixSession', 'mixStems', 'finishStemMix', 'masterStemMix', 'anonymizeFinishingReport', 'planStemBalance', 'mixStemsWithBalance', 'planStemMasking', 'evaluateStemMasking', 'mixStemsWithCorrection', 'renderFileStems', 'TrebleRepair', 'FinishRepair', 'applyGrainRestoration', 'prepareGrainRestoration', 'prepareStemRestoration', 'renderStemRestoration', 'resolveStemGrainRestoration', 'createStemClarityAnalyzer', 'planStemClarity', 'planStemVocalSupport', 'evaluateStemClarityQuality', 'suggestStemVocalRole'];
 assert.deepEqual(Object.keys(core).sort(), expected.sort());
@@ -15,6 +16,16 @@ const input = { sampleRate: 48000, channels: [Float32Array.from({ length: 24000 
 const before = input.channels[0].slice(), analysis = core.analyzeAudio(input);
 assert.equal(analysis.schemaVersion, 1); assert.equal(analysis.algorithmVersion, '0.1.0');
 assert.equal(core.defaultProcessingChain().version, 1);
+assert.equal(core.planRecordingBus(analysis, 1).bleed.length, 0);
+assert.deepEqual(core.planRecordingMics([], 1), []);
+assert.equal(core.recordingIsSafe(analysis, { ...analysis, clippedSamples: 1 }), false);
+const direct = core.autoMixMaster(input, 'RECORD', {
+  live: { venue: 'session-room', intensity: 'standard', recordMic: true, recordRoom: false },
+});
+assert.equal(direct.status, 'accepted');
+const stages = direct.attempts.at(-1).mix.stages.map(stage => stage.kind);
+assert.ok(stages.includes('recording'));
+assert.ok(!stages.includes('live'));
 const result = core.masterAudio(input, { targetLufs: -14, ceilingDb: -1 });
 assert.equal(result.status, 'accepted');
 assert.ok(Math.abs(result.after.integratedLufs + 14) < 0.5);
